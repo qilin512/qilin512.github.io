@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Lab 6 — Dynamic Memory Allocation with malloc and free</title><style>
+body { margin: 8px; background: white; color: black; font-family: "Times New Roman", Times, serif; font-size: 16px; }
+main { max-width: 800px; padding: 0 3px; }
+h1 { font-size: 2em; }
+h2 { font-size: 1.5em; }
+h3 { font-size: 1.17em; }
+li { margin: 0.3em 0; }
+pre, code { font-family: "Courier New", Courier, monospace; }
+pre { margin: 0.75em 0 1em; white-space: pre-wrap; overflow-wrap: anywhere; }
+table { border-collapse: collapse; margin: 1em 0; width: 100%; }
+th, td { border: 1px solid #808080; padding: 7px; text-align: left; vertical-align: top; }
+th { background: #ffffcc; }
+.table-scroll { overflow-x: auto; }
+@media print { pre, tr { break-inside: avoid; } h2, h3 { break-after: avoid; } thead { display: table-header-group; } }
+
+figure { margin: 1em 0; }
+figure img { display: block; width: 100%; max-width: 100%; height: auto; }
+figcaption { margin-top: 8px; font-size: 0.95em; }
+details.visual-guide { margin: 1.25em 0; }
+summary { cursor: pointer; color: #0000ee; text-decoration: underline; }
+@media print { details.visual-guide > * { display: block !important; } figure { break-inside: avoid; } }
+</style></head><body><main>
+<h1>Lab 6: Dynamic Memory Allocation with malloc and free</h1>
+<p><b>Theme:</b> Creating, Copying, and Releasing Grayscale Images<br></p>
+<p>In Lab 5, fixed arrays supplied the pixels and row pointers changed the way we accessed them. This time, the user chooses an image's dimensions while the program is running. You will allocate its storage, initialize and modify its pixels, create an independent copy, and release each allocation when it is no longer needed.</p>
+<h2>1. Objectives and Workflow</h2>
+<ul>
+<li>Calculate an allocation size in bytes and check whether <code>malloc()</code> succeeds.</li>
+<li>Initialize allocated elements before reading them.</li>
+<li>Distinguish a local pointer variable from the allocated block it identifies.</li>
+<li>Distinguish aliases from independently allocated copies.</li>
+<li>Pair each successful allocation with exactly one release, including on failure paths.</li>
+</ul>
+<p>Use C, <code>&lt;stdlib.h&gt;</code>, and a single contiguous array of <code>int</code> pixels per image. Do not use variable-length arrays, row-by-row allocations, <code>realloc()</code>, or file input. All dimensions are between 1 and 32; all pixel values are between 0 and 255. These small limits keep the arithmetic and output manageable.</p>
+<table><thead><tr><th>Activity</th><th>Time</th></tr></thead><tbody>
+<tr><td>Allocation, size, and initialization</td><td>20 minutes</td></tr>
+<tr><td>Create and process a runtime-sized image</td><td>30 minutes</td></tr>
+<tr><td>Compare an alias with an independent copy</td><td>25 minutes</td></tr>
+<tr><td>Release storage and diagnose lifetime bugs</td><td>25 minutes</td></tr>
+<tr><td>Checks and explanation</td><td>10 minutes</td></tr>
+</tbody></table>
+<p>For each investigation, predict the result, run only valid operations, and explain your observations. Undefined behavior is not an experiment with a guaranteed outcome. Analyze the deliberately invalid snippets without executing them.</p>
+
+<h2>2. Investigation A: How Much Storage, and What Is in It?</h2>
+<p>Assume that <code>count</code> is a positive, validated element count. Compare the following allocation expressions:</p>
+<pre><code>int *p;
+
+malloc(count);
+malloc(sizeof p);
+malloc(count * sizeof *p);</code></pre>
+<ol>
+<li>What number of bytes does each expression request?</li>
+<li>Which expression calculates the required storage for <code>count</code> integers?</li>
+<li>Does <code>sizeof *p</code> read an integer through this uninitialized pointer? Explain why it does not for this non-variable-length type.</li>
+</ol>
+<p>Use <code>size_t</code> for the byte-count calculation. A typical allocation pattern is:</p>
+<pre><code>size_t count = (size_t)height * (size_t)width;
+int *image = malloc(count * sizeof *image);
+if (image == NULL) {
+    /* Allocation failed: do not access image elements. */
+}</code></pre>
+<p>No cast of the return value is required in C; include <code>&lt;stdlib.h&gt;</code>. The dimension limits in this lab keep the requested image small. A general-purpose version accepting large dimensions would also need to check for size-calculation overflow before allocating.</p>
+<p><code>malloc()</code> does not initialize the pixel values. Do not print or average them immediately after allocation. Write a loop that assigns zero to every element, then inspect the result. Seeing zeros in one uninitialized block would not establish a guarantee.</p>
+<details class="visual-guide"><summary>Visual guide: allocated size and initialization (open after your prediction)</summary><figure><a href="figure/lab06_allocation.png" target="_blank" rel="noopener"><img src="figure/lab06_allocation.png" alt="A pointer identifies six allocated integers, initially indeterminate and then explicitly initialized to zero." width="1600" loading="lazy"></a><figcaption>Figure 1. Allocation and initialization are separate steps. Select the image to view it at full size.</figcaption></figure></details>
+<p><b>Checkpoint:</b> For a 2-by-3 image, report the element count and the requested byte count using your environment’s <code>sizeof(int)</code>. Explain why the size of the pointer variable is not the size of the image.</p>
+
+<h2>3. Main Task: A Runtime-sized Image</h2>
+<h3>3.1 Representation</h3>
+<p>Allocate one array with <code>height * width</code> integer elements. Store pixel (<code>r</code>, <code>c</code>) at <code>image[r * width + c]</code>, with <code>0 &lt;= r &lt; height</code> and <code>0 &lt;= c &lt; width</code>.</p>
+<p>This representation is a single dynamically allocated integer array. It is not a declared array of row arrays and is not a table of pointers. A linear traversal from element 0 through <code>height * width - 1</code> stays within this one array.</p>
+<details class="visual-guide"><summary>Visual guide: map rows and columns into one array (open after your prediction)</summary><figure><a href="figure/lab06_flat_image.png" target="_blank" rel="noopener"><img src="figure/lab06_flat_image.png" alt="A two-by-three logical grid maps to offsets zero through five in one allocated array." width="1600" loading="lazy"></a><figcaption>Figure 2. The grid is a logical interpretation of one integer array. Select the image to view it at full size.</figcaption></figure></details>
+<h3>3.2 Required Functions and Responsibilities</h3>
+<pre><code>int *create_image(int height, int width);
+int *clone_image(const int *src, int height, int width);
+void invert_image(int *image, int height, int width);</code></pre>
+<table><thead><tr><th>Function</th><th>Required behavior</th><th>Who releases the memory?</th></tr></thead><tbody>
+<tr><td><code>create_image</code></td><td>Allocate the requested pixels, initialize all of them to 0, and return the pointer. Return <code>NULL</code> on allocation failure.</td><td>The caller owns a successful result.</td></tr>
+<tr><td><code>clone_image</code></td><td>Allocate another block and copy all pixel values from <code>src</code>. Return <code>NULL</code> on allocation failure; leave the source unchanged.</td><td>The caller owns a successful result.</td></tr>
+<tr><td><code>invert_image</code></td><td>Replace each pixel value <code>v</code> with <code>255 - v</code>. Do not allocate or free storage.</td><td>This function only borrows access.</td></tr>
+</tbody></table>
+<p>Here, an <b>owner</b> is the pointer we designate as responsible for releasing a block. Ownership is a program-design convention, not an extra C pointer type. A borrowed pointer may access valid data but must not independently release it.</p>
+<p>The caller validates dimensions before calling these functions. Source and destination arguments used for processing must identify enough live elements. A successful allocation remains alive after the allocating function returns, until it is released; the lifetime of the local pointer variable is a separate matter.</p>
+<h3>3.3 Starter Program</h3>
+<p>Input handling, pattern generation, output, and allocation-failure cleanup are supplied. Complete the three functions and the marked experiments and final cleanup. The unmodified template returns <code>NULL</code> from its placeholder allocator, so it reports failure until you implement it.</p>
+<pre><code>#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+
+int *create_image(int height, int width)
+{
+    /* TODO: Allocate height * width integers. Check for failure. */
+    /* Initialize every element to 0 before returning the pointer. */
+    return NULL;  /* Placeholder: replace this. */
+}
+
+int *clone_image(const int *src, int height, int width)
+{
+    /* TODO: Allocate another block, check it, and copy every pixel. */
+    return NULL;  /* Placeholder: replace this. */
+}
+
+void invert_image(int *image, int height, int width)
+{
+    /* TODO: Replace each pixel value v with 255 - v. */
+}
+
+void fill_pattern(int *image, int height, int width)
+{
+    for (int r = 0; r &lt; height; r++) {
+        for (int c = 0; c &lt; width; c++) {
+            image[r * width + c] = (r * width + c) % 256;
+        }
+    }
+}
+
+void print_image(const int *image, int height, int width)
+{
+    for (int r = 0; r &lt; height; r++) {
+        for (int c = 0; c &lt; width; c++) {
+            printf(&quot;%4d&quot;, image[r * width + c]);
+        }
+        printf(&quot;\n&quot;);
+    }
+}
+
+int main(void)
+{
+    int height, width;
+    int *image = NULL;
+    int *copy = NULL;
+    int *alias = NULL;
+
+    printf(&quot;Enter height and width (1..32): &quot;);
+    if (scanf(&quot;%d %d&quot;, &amp;height, &amp;width) != 2 ||
+        height &lt; 1 || height &gt; 32 || width &lt; 1 || width &gt; 32) {
+        printf(&quot;Invalid dimensions.\n&quot;);
+        return 1;
+    }
+
+    image = create_image(height, width);
+    if (image == NULL) {
+        printf(&quot;Image allocation failed.\n&quot;);
+        return 1;
+    }
+
+    printf(&quot;New image (all zeros):\n&quot;);
+    print_image(image, height, width);
+    fill_pattern(image, height, width);
+    alias = image;
+    copy = clone_image(image, height, width);
+    if (copy == NULL) {
+        free(image);
+        image = NULL;
+        alias = NULL;
+        printf(&quot;Copy allocation failed.\n&quot;);
+        return 1;
+    }
+
+    /* TODO: Predict, then execute alias[0] = 200. */
+    /* Print image and copy to compare their first pixels. */
+    /* Invert copy, print both images, and check independence. */
+
+    /* TODO: Release each of the two allocated blocks exactly once. */
+    /* Clear image, copy, and alias without reading freed storage. */
+    return 0;
+}</code></pre>
+<p>For input <code>2 3</code>, the initialized image should contain six zeros. The supplied pattern function then produces:</p>
+<pre>0 1 2
+3 4 5</pre>
+<p>Inverting a fresh copy of this pattern should produce:</p>
+<pre>255 254 253
+252 251 250</pre>
+<p><b>Checkpoint:</b> Demonstrate a non-square image. Explain how the same processing functions work with different widths without allocating an array of row pointers.</p>
+
+<h2>4. Investigation B: Alias or Independent Image?</h2>
+<p>After filling the original image, make both an alias and a clone:</p>
+<pre><code>int *alias = image;
+int *copy = clone_image(image, height, width);
+/* Check copy for NULL before continuing. */</code></pre>
+<p>Predict and then test the following sequence on a 2-by-3 image:</p>
+<ol>
+<li>Set <code>alias[0] = 200</code>. Print <code>image</code> and <code>copy</code>.</li>
+<li>Invert <code>copy</code>. Print both images again.</li>
+<li>Invert <code>copy</code> a second time. Check whether it returns to its initial copied contents.</li>
+</ol>
+<p>Complete a table recording whether each operation changes the original, the alias’s observed data, or the copy. Print the three addresses with <code>%p</code> and <code>(void *)</code> while the blocks are still alive. Also compare the contents: unequal addresses alone do not establish that the pixel-copy loop is correct.</p>
+<details class="visual-guide"><summary>Visual guide: aliases versus a cloned image (open after your prediction)</summary><figure><a href="figure/lab06_copy.png" target="_blank" rel="noopener"><img src="figure/lab06_copy.png" alt="image and alias identify allocation A; copy identifies independent allocation B with copied values." width="1600" loading="lazy"></a><figcaption>Figure 3. Three pointers, but only two allocated blocks. Select the image to view it at full size.</figcaption></figure></details>
+<p><b>Discuss:</b> How many allocated blocks exist after the successful clone? How many pointers identify the original block? If <code>clone_image()</code> simply returned the source address, which of your tests would expose the mistake?</p>
+
+<h2>5. Investigation C: End the Lifetime Exactly Once</h2>
+<p>Add final cleanup to <code>main</code>. Release the original block and the cloned block exactly once each. Do not separately release <code>alias</code>, because it identifies the original block rather than a third allocation. Clear the local pointer variables after their blocks have been released.</p>
+<p><code>free()</code> releases a block; it does not automatically update all pointers that once referred to it. Setting one pointer to <code>NULL</code> does not change aliases. Do not dereference, compare, print, or free the old value of a pointer after its target’s lifetime has ended. Assigning <code>NULL</code> to that pointer is permitted and does not read its old value.</p>
+<details class="visual-guide"><summary>Visual guide: allocation lifetime and dangling aliases (open after your prediction)</summary><figure><a href="figure/lab06_free.png" target="_blank" rel="noopener"><img src="figure/lab06_free.png" alt="Before free, image and alias refer to a live block. After free and clearing image, the block is no longer live and alias must be cleared separately." width="1600" loading="lazy"></a><figcaption>Figure 4. The grey box marks an ended lifetime, not accessible storage. No claim is made about the remaining physical bytes. Select the image to view it at full size.</figcaption></figure></details>
+<p>Review these snippets independently. Assume <code>p</code> initially owns a successful allocation of at least two integers unless stated otherwise. Do not execute the invalid examples.</p>
+<table><thead><tr><th>Snippet</th><th>Question</th></tr></thead><tbody>
+<tr><td><code>free(p); p = NULL; free(p);</code></td><td>Why is the final call different from freeing the same allocation twice?</td></tr>
+<tr><td><code>int *q = p;<br>free(p);<br>q[0] = 7;</code></td><td>Does the alias keep the block alive?</td></tr>
+<tr><td><code>int *q = p;<br>free(p);<br>free(q);</code></td><td>How many releases target the one allocation?</td></tr>
+<tr><td><code>free(p + 1);</code></td><td>Is an interior pointer an acceptable argument to <code>free</code>?</td></tr>
+<tr><td><code>int local[4];<br>free(local);</code></td><td>Was this storage obtained from an allocation function?</td></tr>
+<tr><td><code>p = NULL;</code><br>(no other pointer retains the allocation)</td><td>Was the block released, or was its last reference lost?</td></tr>
+</tbody></table>
+<p><code>free(NULL)</code> is defined to do nothing. For a non-null argument, use the allocation’s returned base pointer, and release that allocation only once. A missing release is a memory leak; accessing a released block is a lifetime error. Neither should be judged solely by whether a small run crashes.</p>
+<h3>Failure-path Check</h3>
+<p>Temporarily make <code>create_image()</code> return <code>NULL</code> immediately, before any allocation. Check the error path, then restore it. Repeat for <code>clone_image()</code>: simulate failure before allocating anything, and confirm that <code>main</code> releases the original image. Do not try to exhaust your computer’s memory to test failure.</p>
+<p><b>Checkpoint:</b> Draw one box for each successful allocation and mark exactly where it is released on the normal path and on the clone-failure path. Count blocks rather than pointer variables.</p>
+
+<h2>6. Discussion: Can This Function Allocate for Its Caller?</h2>
+<p>Analyze this attempted allocator. Assume the allocation succeeds:</p>
+<pre><code>void allocate_attempt(int *p, int count)
+{
+    p = malloc((size_t)count * sizeof *p);
+}
+
+/* In the caller: */
+int *image = NULL;
+allocate_attempt(image, 6);</code></pre>
+<ol>
+<li>Does the caller’s <code>image</code> change? Which pointer variable receives the allocated address?</li>
+<li>When the function returns, does the allocated block disappear automatically?</li>
+<li>If the returned address is lost, who can release the block?</li>
+<li>How does returning an <code>int *</code>, as in <code>create_image()</code>, solve the communication problem?</li>
+</ol>
+<p>As a separate lifetime comparison, explain why returning an allocated pointer is different from returning the address of a local fixed array such as <code>int temporary[6]</code>. The local array’s lifetime ends when its function returns. No pointer-to-pointer solution is required in this lab.</p>
+
+<h2>7. Tests and Submission</h2>
+<table><thead><tr><th>Test</th><th>What to verify</th></tr></thead><tbody>
+<tr><td>1 x 1; 1 x 5; 5 x 1; 2 x 3</td><td>Correct initialization, indexing, copy, and inversion for different shapes.</td></tr>
+<tr><td>32 x 32</td><td>Exactly 1,024 elements are initialized and processed; no access to element 1,024.</td></tr>
+<tr><td>Pixel values 0, 255, and an intermediate value</td><td>Inversion stays within 0..255; applying it twice restores the original values.</td></tr>
+<tr><td>Alias write and clone write</td><td>The alias shares the original; the clone is independent.</td></tr>
+<tr><td>Invalid dimensions: 0, negative, or above 32</td><td>Input is rejected before allocation.</td></tr>
+<tr><td>Simulated allocation failures</td><td>No null dereference; any earlier successful allocation is released.</td></tr>
+</tbody></table>
+<p>Compile with warnings enabled in your usual C environment. If a memory-checking tool is available in your lab environment, use it on the completed valid program; a clean run is useful evidence, not a substitute for explaining ownership and access bounds.</p>
+<p><b>Submit:</b></p>
+<ol>
+<li>Your completed C source.</li>
+<li>A short expected-versus-observed test record, including both simulated failure paths.</li>
+<li>A diagram showing the original allocation, alias, and cloned allocation, with their release points.</li>
+<li>Brief explanations of why <code>malloc</code> needs a byte count, why an alias is not a clone, and why setting a pointer to <code>NULL</code> does not release its block.</li>
+</ol>
+<p><b>Optional extension:</b> Implement <code>int *make_inverted_copy(const int *src, int height, int width)</code>. Return a newly allocated inverted image while leaving the source unchanged. State who owns the result, handle allocation failure, and release it in the caller.</p>
+</main></body></html>
