@@ -1,0 +1,145 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lab 7 — Building an Image Processing Library in C</title><style>
+body { margin: 8px; background: white; color: black; font-family: "Times New Roman", Times, serif; font-size: 16px; }
+main { max-width: 800px; padding: 0 3px; }
+h1 { font-size: 2em; }
+h2 { font-size: 1.5em; }
+h3 { font-size: 1.17em; }
+li { margin: 0.3em 0; }
+pre, code { font-family: "Courier New", Courier, monospace; }
+pre { margin: 0.75em 0 1em; white-space: pre-wrap; overflow-wrap: anywhere; }
+table { border-collapse: collapse; margin: 1em 0; width: 100%; }
+th, td { border: 1px solid #808080; padding: 7px; text-align: left; vertical-align: top; }
+th { background: #ffffcc; }
+.table-scroll { overflow-x: auto; }
+@media print { pre, tr { break-inside: avoid; } h2, h3 { break-after: avoid; } thead { display: table-header-group; } }
+
+figure { margin: 1em 0; }
+figure img { display: block; width: 100%; max-width: 100%; height: auto; }
+figcaption { margin-top: 8px; font-size: 0.95em; }
+details.visual-guide { margin: 1.25em 0; }
+summary { cursor: pointer; color: #0000ee; text-decoration: underline; }
+@media print { details.visual-guide > * { display: block !important; } figure { break-inside: avoid; } }
+table{display:block;overflow:auto} td,th{min-width:65px} code{overflow-wrap:anywhere} </style></head><body><main><h1>Lab 7: Building an Image Processing Library in C</h1>
+<p>Can you turn a photograph upside down without moving a single pixel in memory? Build a program that does it, saves the result, and reads it back. Then use the same image library to crop, rotate or resize a photograph and to remove noise.</p>
+<p><b>Three-week project.</b> Each week ends with a demonstration. Keep your original BMP files intact and use fresh output names. Record predictions before opening the visual guides.</p>
+<p><a href="lab_07_starter.zip" download>Download the C starter project and all 16 BMP images</a></p>
+<table><thead><tr><th>Week</th><th>Core work</th><th>Show in class</th></tr></thead><tbody>
+<tr><td><a href="#week1">1</a></td><td>Inspect BMP files, allocate an Image and implement scanline I/O.</td><td>Two files with opposite scan directions decode identically.</td></tr>
+<tr><td><a href="#week2">2</a></td><td>Access pixels, draw a cross, flip, clone and implement one geometric transform.</td><td>A reversed clone survives destruction of its source.</td></tr>
+<tr><td><a href="#week3">3</a></td><td>Implement grayscale and blur. Test the whole program and review memory ownership.</td><td>Explain one border pixel and demonstrate a complete sequence of operations.</td></tr>
+</tbody></table>
+<h2>Getting started</h2>
+<p>Extract the starter archive. Open a terminal in the folder containing <code>main.c</code>. In CS50's environment use the following commands.</p>
+<pre>make image
+./image inspect images/Fruits.bmp
+./image inspect images/Fruits_480x511.bmp
+./image inspect images/tower.bmp</pre>
+<p>With GCC use <code>make CC=gcc image</code>. On Windows, open a Visual Studio Developer Command Prompt, run <code>build.bat</code> and use <code>image.exe</code> in place of <code>./image</code>. The starter supports <code>inspect</code> immediately. Other commands depend on unfinished functions. A placeholder may return failure or leave the image unchanged.</p>
+<table><thead><tr><th>Files</th><th>What to do</th></tr></thead><tbody>
+<tr><td>main.c, Makefile, build.bat</td><td>Read the command dispatcher and trace its cleanup paths. The build files link the C modules.</td></tr>
+<tr><td>image.h, image.c</td><td>Keep the public interface. Implement storage, copying, pixel access and transformations.</td></tr>
+<tr><td>bmp.h, bmp.c</td><td>Header decoding and encoding are provided. Complete padding and scanline input and output.</td></tr>
+<tr><td>filters.h, filters.c</td><td>Complete the cross, grayscale and blur. Choose extensions if you wish.</td></tr>
+<tr><td>check.c</td><td>Run the staged checks described below. Add tests of your own.</td></tr>
+</tbody></table>
+<p>Build the checks separately with <code>make check</code> or <code>build.bat check</code>. Run <code>./check 1</code>, <code>./check 2</code> or <code>./check 3</code> from the project folder. On Windows use <code>check.exe</code>. Checks are cumulative. The test program writes a temporary <code>check-output.bmp</code>.</p>
+<h2 id="week1">Week 1 · From a BMP file to an Image</h2>
+<h3>1. Read the evidence in the file header</h3>
+<p>Compare the two Fruits files. Their widths differ by one pixel. Predict whether their file sizes differ. Read the values reported by <code>inspect</code> and fill in the table. Record dimensions as width × height.</p>
+<table><thead><tr><th>File</th><th>Width</th><th>Signed height</th><th>3 × width</th><th>Padding</th><th>File size</th></tr></thead><tbody>
+<tr><td>Fruits.bmp</td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><td>Fruits_480x511.bmp</td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><td>tower.bmp</td><td></td><td></td><td></td><td></td><td></td></tr></tbody></table>
+<p>Use uncompressed 24-bit BMP files with a 14-byte file header and a 40-byte information header. Each pixel occupies three disk bytes in blue, green, red order. Each scanline ends at a multiple of four bytes. Compute the smallest padding from 0 through 3 that satisfies this rule.</p>
+<table><thead><tr><th>Byte offset</th><th>Field</th><th>What to inspect</th></tr></thead><tbody>
+<tr><td>0, 2, 10</td><td>bfType, bfSize, bfOffBits</td><td>The letters BM, file size and offset of the first pixel row.</td></tr>
+<tr><td>14, 18, 22</td><td>biSize, biWidth, biHeight</td><td>Information header size, width and signed height.</td></tr>
+<tr><td>28, 30, 34</td><td>biBitCount, biCompression, biSizeImage</td><td>Bits per pixel, compression and reported pixel data size.</td></tr></tbody></table>
+<p>Read the provided <code>get</code> and <code>put</code> functions. Why might a C structure with fields of 2, 4, 2, 2 and 4 bytes occupy more than 14 bytes? Distinguish compiler alignment inside a structure from scanline padding on disk. Explain why reading little-endian fields individually avoids relying on the compiler’s layout.</p>
+<p><b>Investigation.</b> Compare the computed scanline length times the absolute height with <code>biSizeImage</code> for <code>tower.bmp</code>. Account for any difference using the pixel offset and file size. Read exactly the required rows, even if the file contains trailing bytes. An uncompressed BMP can also report zero for this size field.</p>
+<h3>2. Allocate the descriptor, pixels and row table</h3>
+<pre><code>typedef struct { uint8_t blue, green, red; } Pixel;
+typedef struct {
+    int width, height;
+    Pixel *data;
+    Pixel **rows;
+} Image;</code></pre>
+<p>Complete <code>image_create(w,h)</code> and <code>image_destroy(im)</code>. The starter limits each side to 1 through 4096. Use <code>size_t</code> for allocation sizes. Allocate the descriptor, one contiguous block of <code>w * h</code> pixels and a table of <code>h</code> row pointers. Initialize every pixel to black. Initially <code>rows[r] = data + r * width</code>.</p>
+<p>Return <code>NULL</code> on failure after releasing any earlier allocations. Destroying a null image should do nothing. For a live image, release each owned allocation exactly once. Each row pointer borrows part of the pixel block. Never free individual rows. Test your cleanup by tracing what happens if the second or third allocation fails.</p>
+<p><b>Keep this rule throughout the project.</b> Use <code>im-&gt;rows[r][c]</code> for every operation that depends on visible pixel order. Preserve <code>im-&gt;data</code> as the original allocation address. Later, a flip will change which row appears first.</p>
+<details class="visual-guide"><summary>Visual guide · Image storage after a vertical flip</summary><figure><a href="figure/lab07_layout.png" target="_blank" rel="noopener"><img alt="The first logical row points into the second physical row. Only data holds the base address used to release the pixel block." src="figure/lab07_layout.png"></a><figcaption>The first logical row points into the second physical row. Only data holds the base address used to release the pixel block.</figcaption></figure></details>
+<h3>3. Decode and encode scanlines</h3>
+<p>Complete <code>padding</code>, <code>read_rows</code> and <code>write_rows</code> in <code>bmp.c</code>. The provided code opens files in binary mode, validates the supported format, seeks to the pixel offset and constructs a fresh output header. The row helpers return 1 on success and 0 on short reads or writes.</p>
+<ol><li>Read the entire scanline with <code>fread</code>, including padding. Decode each BGR triple into one Pixel. Leave padding out of the pixel array.</li>
+<li>Use a top-left origin in memory. With negative file height the first disk row is the top row. With positive height the first disk row is the bottom row. The supplied <code>top</code> flag tells you which case applies.</li>
+<li>Output files have positive height. Visit logical rows from bottom to top, encode BGR triples and write zero padding with each row. Check the return value of <code>fwrite</code>.</li></ol>
+<details class="visual-guide"><summary>Visual guide · Scan direction and padding</summary><figure><a href="figure/lab07_scanlines.png" target="_blank" rel="noopener"><img alt="Both grids decode to the same colors. Each stored row contains nine color bytes and three padding bytes." src="figure/lab07_scanlines.png"></a><figcaption>Both grids decode to the same colors. Each stored row contains nine color bytes and three padding bytes.</figcaption></figure></details>
+<pre>./image images/grid3.bmp roundtrip.bmp copy
+./image images/grid3_top.bmp top-copy.bmp copy
+./image images/Fruits_480x511.bmp fruit-copy.bmp copy</pre>
+<p><b>Checkpoint.</b> The two 3 × 2 files must both show red, green and blue above cyan, magenta and yellow. Test grids of widths 5, 6 and 7. Explain why a file can have different header bytes yet display the same pixels. Run <code>./check 1</code>.</p>
+<h2 id="week2">Week 2 · What changes when you flip an image?</h2>
+<h3>4. Pixel access and in-place operations</h3>
+<p>Implement <code>image_at(im,r,c)</code> to return a borrowed pointer to a valid pixel or <code>NULL</code> outside the image. Implement <code>image_fill</code> for a solid color. Use <code>image_at</code> in <code>cross</code> to draw a red line across row <code>height / 2</code> and down column <code>width / 2</code>. The red channel is the last field in Pixel.</p>
+<p>Implement <code>flip_h</code> by exchanging whole pixels in each row. Implement <code>flip_v</code> by exchanging only entries in the row table. Predict the first visible pixel and the first physical pixel after a vertical flip. Explain how the number of exchanges depends on width and height.</p>
+<pre>./image images/Fruits.bmp mark.bmp cross
+./image images/Fruits.bmp horizontal.bmp flip-h
+./image images/Fruits.bmp vertical.bmp flip-v</pre>
+<h3>5. Which copy survives?</h3>
+<p>Consider each declaration independently, starting with a live <code>Image *a</code>. Draw the descriptors, row tables and pixel blocks. Predict what happens if you change a pixel, then if you exchange two entries of the row table.</p>
+<pre>Image *b = a;
+Image b = *a;
+Image *b = image_clone(a);</pre>
+<p>Implement <code>image_clone</code> using fresh storage and the current logical row order. Require the source to remain unchanged. A shallow local structure copy shares both allocated pointers. Do not pass its address to <code>image_destroy</code>. Only independently owned images need independent destruction.</p>
+<details class="visual-guide"><summary>Visual guide · Three copy operations</summary><figure><a href="figure/lab07_copies.png" target="_blank" rel="noopener"><img alt="A pointer alias shares the descriptor. A structure copy shares the two internal pointers. A clone owns new storage." src="figure/lab07_copies.png"></a><figcaption>A pointer alias shares the descriptor. A structure copy shares the two internal pointers. A clone owns new storage.</figcaption></figure></details>
+<p><b>Debugging challenge.</b> Flip a non-square image vertically, clone it, destroy the original and save the clone. Reload it and check the top-left pixel. Why could a direct copy from <code>data</code> pass every test on unflipped images and still fail here?</p>
+<pre>./image images/grid3.bmp reversed-copy.bmp flip-clone</pre>
+<h3>6. Choose one geometric transformation</h3>
+<p>Implement at least one function below. Each returns a new independently owned image, preserves its source and returns <code>NULL</code> for invalid geometry or allocation failure. Coordinates start at zero. Here <code>x</code> denotes the column and <code>y</code> denotes the row.</p>
+<ul><li><b>Crop.</b> Copy a rectangle starting at (x, y) with positive width and height. Reject rectangles extending outside the image.</li>
+<li><b>Rotate.</b> Turn the image 90° clockwise. Exchange width and height. Try a 3 × 2 grid before a photograph.</li>
+<li><b>Resize.</b> For output position (r, c), sample source row <code>r * oldHeight / newHeight</code> and column <code>c * oldWidth / newWidth</code> using integer division. Try doubling and halving, including an odd input width.</li></ul>
+<pre>./image images/Fruits.bmp detail.bmp crop 120 60 260 250
+./image images/Fruits.bmp turn.bmp rotate90
+./image images/Fruits_480x511.bmp small.bmp resize 255 240</pre>
+<details class="visual-guide"><summary>Visual guide · Six views of Fruits</summary><figure><a href="figure/lab07_geometry.png" target="_blank" rel="noopener"><img alt="Compare the location of the orange slice and the kiwi. The crop uses the original coordinate system." src="figure/lab07_geometry.png"></a><figcaption>Compare the location of the orange slice and the kiwi. The crop uses the original coordinate system.</figcaption></figure></details>
+<p><b>Checkpoint.</b> Run <code>./check 2</code>. Test your chosen transform separately. Predict its dimensions and verify two corner pixels. Check a one-row or one-column image and an odd dimension. Explain why a flip followed by a second flip is insufficient as your only test.</p>
+<h2 id="week3">Week 3 · Filters, evidence and integration</h2>
+<h3>7. Grayscale and a 3 × 3 mean filter</h3>
+<p>Complete both filters. For grayscale, use the supplied rounded arithmetic mean of red, green and blue and write it to all three channels in place. For blur, create a new image. Read the original 3 × 3 neighborhood including the center. Average each channel separately using only valid neighbors. Accumulate in <code>int</code> and round to the nearest integer, with halves rounded up.</p>
+<p>Trace a one-dimensional example by hand using <code>0 0 90 0 0</code>. Average each element with its available immediate neighbors. Compare left-to-right and right-to-left updates in place with a separate output array. Which result is independent of traversal order? Explain how your implementation enforces that property.</p>
+<details class="visual-guide"><summary>Visual guide · A corner neighborhood and a rotation</summary><figure><a href="figure/lab07_mapping.png" target="_blank" rel="noopener"><img alt="The corner uses four samples. In a clockwise turn the bottom-left pixel moves to the top left." src="figure/lab07_mapping.png"></a><figcaption>The corner uses four samples. In a clockwise turn the bottom-left pixel moves to the top left.</figcaption></figure></details>
+<pre>./image images/tower.bmp gray.bmp grayscale
+./image images/Baboon.bmp smooth.bmp blur</pre>
+<details class="visual-guide"><summary>Visual guide · Grayscale, edge detection and smoothing</summary><figure><a href="figure/lab07_filters.png" target="_blank" rel="noopener"><img alt="The tower illustrates grayscale and optional Sobel edges. Compare the texture of the fur after two filters." src="figure/lab07_filters.png"></a><figcaption>The tower illustrates grayscale and optional Sobel edges. Compare the texture of the fur after two filters.</figcaption></figure></details>
+<p><b>Checkpoint.</b> Run <code>./check 3</code>. Calculate the top-left output pixel of <code>grid3.bmp</code> by hand. Test a uniform image and a single pixel. Show that the original remains unchanged after blur.</p>
+<h3>8. Extensions</h3>
+<p>Choose any extensions after the core works. Each filter that returns a new image must handle allocation failure and preserve its inputs.</p>
+<ul><li><b>Median filter.</b> Reuse your Lab 3 sorting skills. Sort the valid neighborhood values per channel and take the element at index <code>n / 2</code> in ascending order. For an even count this is the upper median. Compare the mean and median filters on both noise images against <code>Lena.bmp</code>.</li>
+<li><b>Sobel edges.</b> For each channel, use the two kernels below. Treat missing neighbors as zero. Round the gradient magnitude and clamp it to 255 before converting to a byte.</li></ul>
+<pre>Gx                 Gy
+-1  0  1          -1 -2 -1
+-2  0  2           0  0  0
+-1  0  1           1  2  1
+
+magnitude = sqrt(gx * gx + gy * gy)</pre>
+<pre>./image images/Lena_gaussian.bmp mean.bmp blur
+./image images/Lena_gaussian.bmp med.bmp median
+./image images/Airplane.bmp outline.bmp edges</pre>
+<details class="visual-guide"><summary>Visual guide · Compare two kinds of noise</summary><figure><a href="figure/lab07_noise.png" target="_blank" rel="noopener"><img alt="The upper row starts with Gaussian noise. The lower row starts with salt-and-pepper noise. Compare fine detail and isolated dots." src="figure/lab07_noise.png"></a><figcaption>The upper row starts with Gaussian noise. The lower row starts with salt-and-pepper noise. Compare fine detail and isolated dots.</figcaption></figure></details>
+<p><b>Background subtraction.</b> Load two equally sized images. Compute the absolute difference of rounded gray values at each location. Set all channels to 255 when the difference exceeds the threshold and 0 otherwise. Reject mismatched sizes. Compare thresholds 10, 30 and 70. Which background pixels remain visible?</p>
+<pre>./image images/scene2_fg.bmp mask.bmp diff images/scene2_bg.bmp 30</pre>
+<details class="visual-guide"><summary>Visual guide · A difference mask</summary><figure><a href="figure/lab07_motion.png" target="_blank" rel="noopener"><img alt="The cyclist appears in the second frame. The mask also captures some background changes." src="figure/lab07_motion.png"></a><figcaption>The cyclist appears in the second frame. The mask also captures some background changes.</figcaption></figure></details>
+<p><b>Statistics and swapping.</b> Return the mean and population variance of rounded gray values through two output pointers. The <code>stats</code> command prints both and saves the unchanged image. Verify that a flip preserves both statistics. Implement <code>image_swap</code> by exchanging complete descriptors. Test it with Fruits and Baboon, which have different dimensions. Release both owners once after the swap.</p>
+<h3>9. Final demonstration</h3>
+<p>Combine your work into a sequence. Start with a photograph, flip it vertically, apply your geometric transform and blur the result. Use separate commands with intermediate files or write a small driver that runs the sequence in memory. Demonstrate the original, one intermediate image and the final output. Explain which operations allocate new storage.</p>
+<p>Build with warnings enabled. Check every successful allocation against a release on both normal and error paths. In a Linux environment with Valgrind installed, try the following after rebuilding.</p>
+<pre>valgrind --leak-check=full ./image images/grid3.bmp check-clone.bmp flip-clone
+valgrind --leak-check=full ./image images/tower.bmp check-blur.bmp blur</pre>
+<p>Try a missing file, a truncated copy of a BMP and an invalid output path. Explain who releases each partial result. A file that cannot be completely written must be reported as a failure.</p>
+<h2>What to submit</h2>
+<ol><li>Your C source, headers and build files. Identify the chosen geometric transformation and any extensions.</li>
+<li>A short test record including the BMP measurements, one pointer diagram, the three staged checks, two corner predictions and the outcome of a failure test.</li>
+<li>Your demonstration images and a brief explanation of the difference between copying a descriptor, copying pointers and cloning pixels. Explain why the blur requires access to the original neighborhood.</li></ol>
+<p><small>Course materials draw on <a href="https://github.com/qilin512/OUC-OOP">OUC-OOP</a> exercises 04 and 05. The courtyard and tower photographs come from the supplied <a href="https://cs50.harvard.edu/x/psets/4/filter/more/">CS50 Filter (More)</a> materials. The remaining photographs come from the OUC-OOP image archive. The small test grids were created for this lab.</small></p>
+</main></body></html>
